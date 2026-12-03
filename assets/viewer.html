@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sprite Atlas Viewer</title>
+<style>
+*{box-sizing:border-box}body{--paper:#17191d;--panel:#22252a;--line:#434850;--ink:#eef0f3;--accent:#94ddbd;color-scheme:dark;background:var(--paper);color:var(--ink);font:14px/1.45 system-ui,sans-serif;margin:0}body.light{--paper:#f0f2f3;--panel:white;--line:#bdc4ca;--ink:#20282c;--accent:#126346;color-scheme:light}header,main{max-width:1600px;margin:auto;padding:16px 3vw}header,.bar,.controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{border-bottom:1px solid var(--line)}h1{font-size:20px;margin:0 auto 0 0}button,input,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:5px 8px}button,select,summary{cursor:pointer}button:hover,button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}input[type=number]{width:75px}input[type=checkbox]{accent-color:var(--accent)}.bar{margin-bottom:12px}.workspace{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(240px,calc(var(--frame-width) + 32px))),1fr));gap:12px}article,fieldset,.drop{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;min-width:0}article h2{font-size:15px;margin:0}.heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.stage,.sheet{overflow:auto;background:var(--bg);background-size:16px 16px}.stage{height:calc(var(--frame-height) + 16px);display:grid;align-items:safe center;justify-items:safe center;margin:8px 0}.stage canvas{display:block}.bordered .stage canvas{outline:1px solid #58a98d}.pixel canvas{image-rendering:pixelated}.sheet{max-height:70vh}.sheet canvas{display:block}details{margin-top:8px}details label{display:block;margin:7px 0}details input[type=text]{width:100%}.drop{padding:12vh 1em;text-align:center;border-style:dashed}.drag{outline:3px solid var(--accent);outline-offset:-4px}output{font:12px ui-monospace,monospace}#message{color:var(--accent)}[hidden]{display:none!important}:invalid{outline:2px solid #dc775f}
+</style>
+<header><h1>Sprite Atlas Viewer</h1><button id="open">Open PNG</button><button id="importBtn" disabled>Import JSON</button><button id="exportBtn" disabled>Export JSON</button><label>Theme <select id="theme"><option>Dark</option><option>Light</option></select></label></header>
+<main><p id="message" role="status"></p><section class="drop" id="empty">Drop a PNG atlas here or choose <b>Open PNG</b>.</section>
+<section id="work" hidden>
+<div class="bar"><button id="animationTab">Animation View</button><button id="atlasTab">Atlas View</button><button id="playAll">Play All</button><button id="pauseAll">Pause All</button><button id="restartAll">Restart All</button></div>
+<div class="bar"><label>Scale <select id="scale"></select></label><label>Speed <select id="speed"></select></label><label>Background <select id="bg"><option>Checkerboard</option><option>Light</option><option>Dark</option><option>Custom</option></select></label><input id="color" aria-label="Custom background color" type="color" value="#455260"><label><input id="borders" type="checkbox" checked>Frame borders</label><label><input id="smooth" type="checkbox">Smoothing</label></div>
+<details><summary>Atlas grid</summary><fieldset class="controls"><label>Preset <select id="preset"><option>Codex Pets</option><option>Custom</option></select></label><span id="fields"></span><button id="apply">Apply grid</button></fieldset></details>
+<p id="info"></p><div id="cards" class="workspace"></div><section id="atlas" hidden><div class="bar"><label>Highlight row <select id="highlight"></select></label><label><input id="numbers" type="checkbox" checked>Frame numbers</label></div><div class="sheet"><canvas id="sheet"></canvas></div></section></section>
+<input id="png" type="file" accept="image/png" hidden><input id="json" type="file" accept=".json,application/json" hidden></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const range=n=>Array.from({length:n},(_,i)=>i+1);
+const holds=(n,ms,last)=>[...Array(n-1).fill(ms),last];
+const pets=[
+ ['idle',[1680,660,660,840,840,1920]],['running-right',holds(8,120,220)],['running-left',holds(8,120,220)],
+ ['waving',holds(4,140,280)],['jumping',holds(5,140,280)],['failed',holds(8,140,240)],
+ ['waiting',holds(6,150,260)],['running',holds(6,120,220)],['review',holds(6,150,280)],
+ ['look directions A',Array(8).fill(200)],['look directions B',Array(8).fill(200)]];
+const gridKeys=['width','height','columns','rows'];
+const zooms=[0.25,0.5,1,1.5,2,3,4], rates=[0.25,0.5,1,1.5,2,4];
+function options(select,values){select.replaceChildren(...values.map(v=>new Option(v+'×',v)));select.value=1}
+options($('scale'),zooms);options($('speed'),rates);
+let image,fileName,grid,rows=[],players=[],view='Animation',loadId=0;
+const defaults={scale:1,speed:1,bg:'Checkerboard',color:'#455260',borders:true,smooth:false,numbers:true,highlight:0};
+let display={...defaults};
+function check(ok,msg){if(!ok)throw Error(msg)}
+const integer=(v,max)=>Number.isSafeInteger(v)&&v>=1&&v<=max;
+function petGrid(img){return img.width===1536&&[1872,2288].includes(img.height)}
+function detect(img){return petGrid(img)?{preset:'Codex Pets',width:192,height:208,columns:8,rows:img.height/208}:{preset:'Custom',width:img.width,height:img.height,columns:1,rows:1}}
+function validateGrid(g,img){
+ check(['Custom','Codex Pets'].includes(g.preset)&&gridKeys.every(k=>integer(g[k],Number.MAX_SAFE_INTEGER)),'Enter positive whole grid dimensions.');
+ check(g.columns*g.width<=img.width&&g.rows*g.height<=img.height,'Grid exceeds the PNG dimensions.');
+ if(g.preset==='Codex Pets')check(petGrid(img)&&gridKeys.every(k=>g[k]===detect(img)[k]),'Codex Pets requires a 1536 × 1872 or 1536 × 2288 PNG.');
+}
+function original(g,i){
+ const [name,delays]=g.preset==='Codex Pets'?pets[i]:['Row '+(i+1),Array(g.columns).fill(100)];
+ return {name,delays:[...delays],sequence:range(delays.length),loop:true,speed:1};
+}
+function sequence(text,max){
+ const parts=text.trim().split(/\s*-\s*/);
+ check(parts.every(p=>/^\d+$/.test(p)&&integer(Number(p),max)),'Use frame numbers from 1 to '+max+' separated by hyphens.');
+ return parts.map(Number);
+}
+function report(err){$('message').textContent=err.message}
+function dimensions(canvas,w,h){canvas.style.width=w*display.scale+'px';canvas.style.height=h*display.scale+'px'}
+function renderFrame(p){
+ const {width:w,height:h}=grid,col=p.row.sequence[p.index]-1;
+ const ctx=p.canvas.getContext('2d');ctx.clearRect(0,0,w,h);
+ ctx.drawImage(image,col*w,p.i*h,w,h,0,0,w,h);
+ dimensions(p.canvas,w,h);
+ p.counter.value='Frame '+(col+1)+' · Step '+(p.index+1)+'/'+p.row.sequence.length;
+ p.toggle.textContent=p.playing?'Pause':'Play';
+}
+function renderAtlas(){
+ if(!image||view!=='Atlas')return;
+ const c=$('sheet'),ctx=c.getContext('2d'),{width:w,height:h}=grid;
+ c.width=image.width;c.height=image.height;dimensions(c,c.width,c.height);ctx.drawImage(image,0,0);
+ if(display.highlight){ctx.fillStyle='#22c58b44';ctx.fillRect(0,(display.highlight-1)*h,w*grid.columns,h)}
+ for(let i=0;i<rows.length;i++)for(let j=0;j<grid.columns;j++){
+ const x=j*w,y=i*h;if(display.borders){ctx.strokeStyle='#699989';ctx.strokeRect(x+.5,y+.5,w-1,h-1)}
+ if(display.numbers&&j<rows[i].delays.length){ctx.fillStyle='#161b20';ctx.fillRect(x,y,32,20);ctx.fillStyle='white';ctx.font='14px monospace';ctx.fillText(j+1,x+4,y+15)}
+ }
+}
+function setPlaying(p,on,restart=false){
+ if(restart||(on&&p.ended)){p.index=0;p.elapsed=0;p.ended=false}
+ p.playing=on;p.last=performance.now();renderFrame(p)
+}
+function tick(now){
+ for(const p of players){if(!p.playing)continue;
+ p.elapsed+=Math.max(0,now-p.last)*display.speed*p.row.speed;p.last=now;
+ if(p.row.loop&&p.elapsed>=p.period)p.elapsed%=p.period;
+ let changed=false;
+ while(p.elapsed>=p.row.delays[p.row.sequence[p.index]-1]){
+ p.elapsed-=p.row.delays[p.row.sequence[p.index]-1];changed=true;
+ if(p.index+1<p.row.sequence.length)p.index++;
+ else if(p.row.loop)p.index=0;
+ else{p.playing=false;p.ended=true;p.elapsed=0;break}
+ }
+ if(changed)renderFrame(p);
+ }requestAnimationFrame(tick)
+}
+function updatePeriod(p){p.period=p.row.sequence.reduce((t,f)=>t+p.row.delays[f-1],0)}
+function card(i){
+ const row=rows[i],el=document.createElement('article');
+ el.innerHTML='<div class="heading"><h2></h2></div><div class="stage"><canvas></canvas></div><output></output><div class="controls"><button class="prev" aria-label="Previous frame">‹</button><button class="toggle"></button><button class="next" aria-label="Next frame">›</button><button class="restart">Restart</button></div><details><summary>Playback settings</summary><label>Name <input class="name" type="text"></label><label>Sequence <input class="seq" type="text"></label><button class="restore">Restore sequence</button><label>Frame delays (ms, in source order) <input class="delays" type="text"></label><label>Speed <select></select></label><label><input class="loop" type="checkbox">Loop</label><button class="reset">Reset row</button></details>';
+ const q=s=>el.querySelector(s), sel=q('select');
+ const p={i,row,canvas:q('canvas'),counter:q('output'),toggle:q('.toggle'),index:0,elapsed:0,last:performance.now(),playing:grid.preset!=='Codex Pets'||i<9,ended:false};
+ p.canvas.width=grid.width;p.canvas.height=grid.height;options(sel,rates);
+ function sync(){q('h2').textContent=row.name;q('.name').value=row.name;q('.seq').value=row.sequence.join('-');q('.delays').value=row.delays.join(', ');q('.loop').checked=row.loop;sel.value=row.speed;updatePeriod(p);renderFrame(p)}
+ p.toggle.onclick=()=>setPlaying(p,!p.playing);q('.restart').onclick=()=>setPlaying(p,true,true);
+ function step(delta){p.index=(p.index+delta+row.sequence.length)%row.sequence.length;p.elapsed=0;p.ended=false;setPlaying(p,false)}
+ q('.prev').onclick=()=>step(-1);q('.next').onclick=()=>step(1);
+ function edit(selector,parse,apply){const input=q(selector);input.oninput=()=>{try{const val=parse(input.value);input.setCustomValidity('');apply(val);$('message').textContent=''}catch(e){input.setCustomValidity(e.message);report(e)}}}
+ edit('.name',s=>{check(s.trim(),'Enter a row name.');return s},s=>{row.name=s;q('h2').textContent=s;updateHighlights()});
+ function rewind(){p.index=0;p.elapsed=0;p.ended=false;p.last=performance.now();updatePeriod(p);renderFrame(p)}
+ edit('.seq',s=>sequence(s,row.delays.length),v=>{row.sequence=v;rewind()});
+ edit('.delays',s=>{const v=s.split(',').map(x=>Number(x.trim()));check(v.length===row.delays.length&&v.every(n=>integer(n,2147483647)),'Enter one positive integer delay per source frame, separated by commas.');return v},v=>{row.delays=v;rewind()});
+ q('.restore').onclick=()=>{row.sequence=range(row.delays.length);q('.seq').value=row.sequence.join('-');q('.seq').setCustomValidity('');rewind()};
+ q('.loop').onchange=e=>row.loop=e.target.checked;sel.onchange=()=>row.speed=+sel.value;
+ q('.reset').onclick=()=>{Object.assign(row,original(grid,i));el.querySelectorAll('input').forEach(x=>x.setCustomValidity(''));rewind();sync();setPlaying(p,grid.preset!=='Codex Pets'||i<9);updateHighlights()};
+ if(grid.preset==='Codex Pets'&&i>=9){const note=document.createElement('small');note.textContent='Directional poses · 200 ms preview default';q('.stage').after(note)}
+ sync();$('cards').append(el);return p
+}
+function updateHighlights(){$('highlight').replaceChildren(new Option('None',0),...rows.map((r,i)=>new Option(r.name,i+1)));$('highlight').value=display.highlight}
+function paint(){
+ const layout=$('cards').style;
+ layout.setProperty('--frame-width',grid.width*display.scale+'px');
+ layout.setProperty('--frame-height',grid.height*display.scale+'px');
+ for(const k of Object.keys(defaults)){const e=$(k);if(e.type==='checkbox')e.checked=display[k];else e.value=display[k]}
+ document.body.style.setProperty('--bg',({Checkerboard:'repeating-conic-gradient(#767a80 0 25%, #95999d 0 50%)',Light:'#fafafa',Dark:'#16181b',Custom:display.color})[display.bg]);
+ document.body.classList.toggle('pixel',!display.smooth);document.body.classList.toggle('bordered',display.borders);
+ for(const p of players)dimensions(p.canvas,grid.width,grid.height);renderAtlas();
+}
+function showView(v){view=v;$('atlas').hidden=v!=='Atlas';$('cards').hidden=v==='Atlas';for(const name of ['Animation','Atlas'])$(name.toLowerCase()+'Tab').setAttribute('aria-pressed',String(name===v));renderAtlas()}
+function gridFields(g){$('preset').value=g.preset;for(const k of gridKeys){$(k).value=g[k];$(k).disabled=g.preset==='Codex Pets'}}
+function mount(g,r){grid=g;rows=r;$('cards').replaceChildren();players=rows.map((_,i)=>card(i));updateHighlights();gridFields(g);$('work').hidden=false;$('empty').hidden=true;$('exportBtn').disabled=$('importBtn').disabled=false;
+ $('info').textContent=fileName+' · '+image.width+' × '+image.height+' px · '+g.rows+' rows';paint();showView(view)}
+function build(g){return range(g.rows).map(n=>original(g,n-1))}
+async function loadPNG(file){
+ const id=++loadId,url=URL.createObjectURL(file);
+ try{const sig=new Uint8Array(await file.slice(0,8).arrayBuffer());check(sig.join(',')==='137,80,78,71,13,10,26,10','Choose a PNG file.');
+ const next=new Image();next.src=url;await next.decode();if(id!==loadId)return;
+ const g=detect(next);image=next;fileName=file.name;display.highlight=0;mount(g,build(g));$('message').textContent='';
+ }catch(e){if(id===loadId)report(e)}finally{URL.revokeObjectURL(url)}
+}
+function config(){return {version:1,imageSize:[image.width,image.height],grid,animations:rows,display}}
+function importConfig(c){
+ check(c.version===1&&c.imageSize?.[0]===image.width&&c.imageSize?.[1]===image.height,'Configuration version or PNG size does not match.');
+ validateGrid(c.grid,image);check(Array.isArray(c.animations)&&c.animations.length===c.grid.rows,'Row count does not match the grid.');
+ c.animations.forEach((r,i)=>{const count=original(c.grid,i).delays.length;
+ check(typeof r.name==='string'&&r.name.trim()&&typeof r.loop==='boolean'&&rates.includes(r.speed)&&Array.isArray(r.delays)&&r.delays.length===count&&r.delays.every(n=>integer(n,2147483647))&&Array.isArray(r.sequence)&&r.sequence.length&&r.sequence.every(n=>integer(n,count)),'Invalid configuration for row '+(i+1)+'.')});
+ const d=c.display;check(d&&zooms.includes(d.scale)&&rates.includes(d.speed)&&['Checkerboard','Light','Dark','Custom'].includes(d.bg)&&/^#[0-9a-f]{6}$/i.test(d.color)&&['borders','smooth','numbers'].every(k=>typeof d[k]==='boolean')&&Number.isInteger(d.highlight)&&d.highlight>=0&&d.highlight<=c.grid.rows,'Invalid display settings.');
+ display={...d};mount(c.grid,c.animations);
+}
+for(const k of gridKeys){const label=document.createElement('label');label.textContent=k[0].toUpperCase()+k.slice(1)+' ';const e=document.createElement('input');e.type='number';e.min=1;e.id=k;label.append(e);$('fields').append(label,' ')}
+$('preset').onchange=()=>gridFields($('preset').value==='Custom'?{...grid,preset:'Custom'}:{...detect(image),preset:'Codex Pets',width:192,height:208,rows:image.height/208,columns:8});
+$('apply').onclick=()=>{try{const g={preset:$('preset').value,...Object.fromEntries(gridKeys.map(k=>[k,+$(k).value]))};validateGrid(g,image);display.highlight=0;mount(g,build(g));$('message').textContent=''}catch(e){report(e)}};
+for(const k of Object.keys(defaults))$(k).onchange=e=>{display[k]=typeof defaults[k]==='number'?+e.target.value:typeof defaults[k]==='boolean'?e.target.checked:e.target.value;if(k==='color')display.bg='Custom';paint()};
+$('theme').onchange=e=>document.body.classList.toggle('light',e.target.value==='Light');
+$('atlasTab').onclick=()=>showView('Atlas');$('animationTab').onclick=()=>showView('Animation');
+$('playAll').onclick=()=>players.forEach(p=>setPlaying(p,true));$('pauseAll').onclick=()=>players.forEach(p=>setPlaying(p,false));$('restartAll').onclick=()=>players.forEach(p=>setPlaying(p,true,true));
+$('open').onclick=()=>$('png').click();$('importBtn').onclick=()=>$('json').click();
+$('png').onchange=e=>{const f=e.target.files[0];if(f)loadPNG(f);e.target.value=''};
+$('json').onchange=async e=>{const f=e.target.files[0],id=loadId;e.target.value='';if(!f)return;try{const c=JSON.parse(await f.text());if(id===loadId){importConfig(c);$('message').textContent='Configuration imported.'}}catch(err){report(err)}};
+$('exportBtn').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(config(),null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=fileName.replace(/\.png$/i,'')+'.atlas.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+document.ondragover=e=>{e.preventDefault();document.body.classList.add('drag')};document.ondragleave=e=>{if(!e.relatedTarget)document.body.classList.remove('drag')};
+document.ondrop=e=>{e.preventDefault();document.body.classList.remove('drag');const f=e.dataTransfer.files[0];if(f)loadPNG(f)};
+requestAnimationFrame(tick);
+</script></html>
