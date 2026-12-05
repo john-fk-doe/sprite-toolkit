@@ -1,0 +1,161 @@
+{
+  "width": 192,
+  "height": 208,
+  "columns": 8,
+  "versions": {
+    "1": [
+      1536,
+      1872
+    ],
+    "2": [
+      1536,
+      2288
+    ]
+  },
+  "animations": [
+    {
+      "name": "idle",
+      "delays": [
+        1680,
+        660,
+        660,
+        840,
+        840,
+        1920
+      ],
+      "loop": true
+    },
+    {
+      "name": "running-right",
+      "delays": [
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        220
+      ],
+      "loop": true
+    },
+    {
+      "name": "running-left",
+      "delays": [
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        220
+      ],
+      "loop": true
+    },
+    {
+      "name": "waving",
+      "delays": [
+        140,
+        140,
+        140,
+        280
+      ],
+      "loop": true
+    },
+    {
+      "name": "jumping",
+      "delays": [
+        140,
+        140,
+        140,
+        140,
+        280
+      ],
+      "loop": true
+    },
+    {
+      "name": "failed",
+      "delays": [
+        140,
+        140,
+        140,
+        140,
+        140,
+        140,
+        140,
+        240
+      ],
+      "loop": true
+    },
+    {
+      "name": "waiting",
+      "delays": [
+        150,
+        150,
+        150,
+        150,
+        150,
+        260
+      ],
+      "loop": true
+    },
+    {
+      "name": "running",
+      "delays": [
+        120,
+        120,
+        120,
+        120,
+        120,
+        220
+      ],
+      "loop": true
+    },
+    {
+      "name": "review",
+      "delays": [
+        150,
+        150,
+        150,
+        150,
+        150,
+        280
+      ],
+      "loop": true
+    },
+    {
+      "name": "look directions A",
+      "delays": [
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200
+      ],
+      "loop": false
+    },
+    {
+      "name": "look directions B",
+      "delays": [
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200
+      ],
+      "loop": false
+    }
+  ],
+  "playback": {
+    "idle": "loop",
+    "action": "loop when requested; otherwise three passes then idle",
+    "gaze": "pointer-selected pose; 200 ms is a preview convention"
+  }
+}
