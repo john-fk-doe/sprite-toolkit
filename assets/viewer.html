@@ -8,7 +8,7 @@
 <main><nav id="views" role="tablist" aria-label="Viewer modes" hidden><button role="tab" id="atlasTab" aria-controls="atlas">Atlas</button><button role="tab" id="animationTab" aria-controls="cards">Animation</button></nav>
 <div id="info" hidden><a href="#" id="replaceFile" title="Open another PNG"></a><span id="metadata"></span><div id="jsonActions"><a href="#" id="importBtn">Import JSON</a><a href="#" id="exportBtn">Export JSON</a></div></div><p id="message" role="status"></p><section class="drop" id="empty">Drop a PNG atlas here or <a href="#" id="open">upload a file</a></section>
 <section id="work" hidden>
-<details id="bulk" open><summary id="bulkTitle">Animation Settings</summary><div class="table-wrap" id="tableWrap"><table><thead><tr><th>Row</th><th>Frames</th><th>Sequence</th><th>Frame delays (ms)</th></tr></thead><tbody id="settingsRows"></tbody></table></div><button id="applyRows">Apply</button></details>
+<details id="bulk"><summary id="bulkTitle">Animation Settings</summary><div class="table-wrap" id="tableWrap"><table><thead><tr><th>Row</th><th>Frames</th><th>Sequence</th><th>Frame delays (ms)</th></tr></thead><tbody id="settingsRows"></tbody></table></div><button id="applyRows">Apply</button></details>
 <details open id="gridPanel" hidden><summary id="gridTitle">Atlas Grid</summary><fieldset class="controls"><label>Preset <select id="preset"><option>Codex Pets</option><option>Custom</option></select></label><span id="fields"></span><button id="apply">Apply</button></fieldset></details>
 <div class="bar" id="displayBar"><label>Scale <select id="scale"></select></label><label>Speed <select id="speed"></select></label><label>Background <select id="bg"><option>Checkerboard</option><option>Light</option><option>Dark</option><option>Custom</option></select></label><input id="color" aria-label="Custom background color" type="color" value="#455260"><label><input id="borders" type="checkbox" checked>Frame borders</label><label id="numberControl" hidden><input id="numbers" type="checkbox" checked>Frame numbers</label><label><input id="smooth" type="checkbox">Smoothing</label></div>
 <div class="bar" id="playback"><button id="playAll">Play All</button><button id="pauseAll">Pause All</button></div>
@@ -134,7 +134,7 @@ function card(i){
  p.toggle.onclick=()=>setPlaying(p,!p.playing);
  function step(delta){p.index=(p.index+delta+row.sequence.length)%row.sequence.length;p.elapsed=0;p.ended=false;setPlaying(p,false)}
  q('.prev').onclick=()=>step(-1);q('.next').onclick=()=>step(1);
- function edit(selector,parse,apply){const input=q(selector);input.oninput=()=>{try{const val=parse(input.value);input.setCustomValidity('');apply(val);syncTableRow(i);message('')}catch(e){input.setCustomValidity(e.message);report(e)}}}
+ function edit(selector,parse,apply){const input=q(selector);input.oninput=()=>{try{const val=parse(input.value);input.setCustomValidity('');apply(val);message('')}catch(e){input.setCustomValidity(e.message);report(e)}}}
  q('.rename').onclick=()=>{
   const name=window.prompt('Rename row',row.name);
   if(name===null)return;
@@ -143,8 +143,8 @@ function card(i){
   $('settingsRows').rows[i].cells[0].textContent=(i+1)+'. '+row.name;message('');
  };
  function rewind(){p.index=0;p.elapsed=0;p.ended=false;p.last=performance.now();updatePeriod(p);renderFrame(p)}
- edit('.seq',s=>sequence(s,row.delays.length),v=>{row.sequence=v;rewind()});
- edit('.delays',s=>{const v=s.split(',').map(x=>Number(x.trim()));check(v.length===row.delays.length&&v.every(n=>integer(n,2147483647)),'Enter one positive integer delay per source frame, separated by commas.');return v},v=>{row.delays=v;rewind()});
+ edit('.seq',s=>sequence(s,row.delays.length),v=>{row.sequence=v;tableField(i,'sequence').value=v.join('-');rewind()});
+ edit('.delays',s=>{const v=s.split(',').map(x=>Number(x.trim()));check(v.length===row.delays.length&&v.every(n=>integer(n,2147483647)),'Enter one positive integer delay per source frame, separated by commas.');return v},v=>{row.delays=v;tableField(i,'delays').value=v.join(', ');rewind()});
  q('.loop').onchange=e=>row.loop=e.target.checked;
  q('.reset').onclick=()=>{Object.assign(row,original(grid,i));el.querySelectorAll('input,textarea').forEach(x=>x.setCustomValidity(''));rewind();sync();setPlaying(p,grid.preset!=='Codex Pets'||i<9);syncTableRow(i)};
  if(grid.preset==='Codex Pets'&&i>=9){const note=document.createElement('small');note.textContent='Directional poses · 200 ms preview default';q('.stage').after(note)}
@@ -189,13 +189,14 @@ function buildTable(){
  const body=$('settingsRows');body.replaceChildren();
  rows.forEach((row,i)=>{
   const tr=body.insertRow();tr.insertCell();
-  for(const field of ['Frames','Sequence','Frame delays']){
-   const input=document.createElement('input');input.type=field==='Frames'?'number':'text';
+  for(const [key,field] of Object.entries({frames:'Frames',sequence:'Sequence',delays:'Frame delays'})){
+   const input=document.createElement('input');input.name=key;input.type=field==='Frames'?'number':'text';
    input.setAttribute('aria-label',field+' for row '+(i+1));tr.insertCell().append(input);
   }
   syncTableRow(i);
  });
 }
+function tableField(i,key){return $('settingsRows').rows[i].querySelector('input[name="'+key+'"]')}
 function syncTableRow(i){
  const cells=$('settingsRows').rows[i].cells,r=rows[i];
  cells[0].textContent=(i+1)+'. '+r.name;
@@ -233,6 +234,7 @@ $('preset').onchange=()=>{
 $('apply').onclick=()=>{
  try{
  const g=readGrid();validateGrid(g,image);
+ if(g.preset===grid.preset && gridKeys.every(key=>g[key]===grid[key]))return;
  const next=build(g);
  if(g.preset==='Custom')next.forEach((r,i)=>{
   const old=rows[i];if(!old)return;
